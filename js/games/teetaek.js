@@ -2,6 +2,7 @@
 // ถึงตาใคร → เลือกจำนวนที่จะเอาจากกอง (1..กอง) หรือไม่เล่น → ชนะ = ได้จากกอง / แพ้ = เติมเข้ากอง
 // 1 รอบ = ทุกคนได้คนละ 1 ตา (ข้ามก็นับ) ครบรอบหรือกองหมด = จบรอบ แล้วเลื่อนคนเริ่มไป 1 คน
 //   ครบรอบแต่กองยังเหลือ → เล่นต่อไม่ต้องลงเพิ่ม / กองหมด (แม้กลางรอบ) → จบรอบทันที ทุกคนลงใหม่
+// กองหมด: พิมพ์จำนวนลงกองใหม่ หรือใช้เลขเดิม (เลขล่าสุดที่ใช้จะเป็น "เลขเดิม" ของครั้งถัดไป)
 // เพิ่มผู้เล่นกลางเกมได้เฉพาะตอนกองหมด ก่อนลงกองใหม่ (ต่อท้ายลำดับ คนเริ่มรอบไม่เปลี่ยน)
 // ชิปไม่พอ → กู้ครั้งละเท่าชิปเริ่มต้น (ชิปใหม่จากธนาคาร ไม่หักกองกลาง) และจดยอดกู้รายคน
 // ยอดคงที่เสมอ: ชิปทุกคน + กองกลาง = ชิปเริ่มต้นทุกคน + ยอดกู้ทั้งหมด
@@ -11,6 +12,7 @@ const COLORS = ['#e5484d', '#3b82f6', '#22a565', '#8b5cf6', '#f08c2e', '#e255a1'
 const DENOMS = [[500, '#8b5cf6'], [100, '#2b2b33'], [25, '#22a565'], [5, '#e5484d'], [1, '#d9cdb8']];
 
 let root, s, undo, err = '', lockUntil = 0, lastPhase = '';
+let anteDraft = '';               // เลขลงกองใหม่ที่พิมพ์ค้างไว้ (ไม่บันทึกลงเกม)
 let adding = false, addName = ''; // ฟอร์มเพิ่มผู้เล่น (ไม่บันทึกลงเกม)
 
 const esc = (t) => String(t).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -32,7 +34,7 @@ function upgrade(d){
   return d;
 }
 function load(){
-  err = ''; adding = false; addName = '';
+  err = ''; adding = false; addName = ''; anteDraft = '';
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if(d && d.s && Array.isArray(d.s.players) && Array.isArray(d.s.names)){
@@ -70,6 +72,16 @@ function collectAnte(){
     s.pot += s.ante;
   });
   note(`ทุกคนลงกองคนละ ${fmt(s.ante)}`);
+}
+function payAnte(amount){
+  remember(); // จำก่อนเปลี่ยนเลข ย้อนกลับแล้วจะได้เลขเดิมคืน
+  if(amount !== s.ante) note(`✏️ เปลี่ยนเงินลงกองจากคนละ ${fmt(s.ante)} เป็น ${fmt(amount)}`);
+  s.ante = amount;
+  collectAnte();
+  s.step = 'turn';
+  anteDraft = '';
+  lockUntil = Date.now() + TAP_GUARD;
+  commit();
 }
 function newRound(){
   s.round++;
@@ -122,6 +134,14 @@ function stacks(total){
 const roundInfo = () => `รอบ ${s.round} · ตา ${s.played + 1}/${s.players.length}`;
 const slidePct = (n) => (s.pot > 1 ? ((n - 1) / (s.pot - 1)) * 100 : 100);
 const validBet = (n) => Number.isInteger(n) && n >= 1 && n <= s.pot;
+const validAnte = (n) => Number.isInteger(n) && n >= 1 && n <= s.start;
+// บอกก่อนลงกองว่าใครต้องกู้เท่าไหร่
+function anteNeed(amount){
+  const need = s.players.filter((x) => loanFor(x, amount) > 0);
+  return need.length ? `<p class="tk-warn">ถ้าลงคนละ ${fmt(amount)} ต้องกู้ก่อน:<br>${
+    need.map((x) => `${esc(x.name)} กู้ ${fmt(loanFor(x, amount))}`).join('<br>')}</p>` : '';
+}
+const draftNeed = () => (validAnte(Number(anteDraft)) && Number(anteDraft) !== s.ante ? anteNeed(Number(anteDraft)) : '');
 const errLine = () => `<p class="tk-err" role="alert">${esc(err)}</p>`;
 
 function viewSetup(){
@@ -205,13 +225,18 @@ function viewPopup(){
         <button class="g-btn ghost" data-act="addcancel">ยกเลิก</button>
         <button class="g-btn" data-act="addplayer">เพิ่ม</button>
       </div>`;
-    const need = s.players.filter((x) => loanFor(x, s.ante) > 0);
     const full = s.players.length >= MAX;
     return `
       <h2 id="tkPopTitle">กองกลางหมดแล้ว</h2>
-      <p>ลงใหม่คนละ ${fmt(s.ante)} แล้วเริ่มรอบ ${s.round} ที่ <b>${esc(p.name)}</b></p>
-      ${need.length ? `<p class="tk-warn">ชิปไม่พอ ต้องกู้ก่อนลง:<br>${need.map((x) => `${esc(x.name)} กู้ ${fmt(loanFor(x, s.ante))}`).join('<br>')}</p>` : ''}
-      <button class="g-btn" data-act="ante">${need.length ? 'กู้แล้วลงกอง' : 'ลงกอง'}</button>
+      <p>ลงกองใหม่ แล้วเริ่มรอบ ${s.round} ที่ <b>${esc(p.name)}</b></p>
+      <label class="tk-label" for="tkAnte">ลงกองคนละเท่าไหร่ (1–${fmt(s.start)})</label>
+      <input class="g-input tk-amount" id="tkAnte" type="number" inputmode="numeric" min="1" max="${s.start}"
+             value="${esc(anteDraft)}" placeholder="พิมพ์จำนวนใหม่" autocomplete="off">
+      ${errLine()}
+      <div class="tk-need" id="tkNeedNew" aria-live="polite">${draftNeed()}</div>
+      <button class="g-btn" data-act="antenew">ลงกองตามเลขที่พิมพ์</button>
+      <button class="g-btn ghost" data-act="ante">ใช้เลขเดิม (คนละ ${fmt(s.ante)})</button>
+      ${anteNeed(s.ante)}
       <button class="g-btn ghost sm" data-act="addopen" ${full ? 'disabled' : ''}>${full ? `ครบ ${MAX} คนแล้ว` : '+ เพิ่มผู้เล่น'}</button>${foot}`;
   }
   const who = `
@@ -310,7 +335,7 @@ const actions = {
     if(!ok(ante, start)) return fail('เงินลงกองต้องเป็นจำนวนเต็มตั้งแต่ 1 และไม่เกินชิปเริ่มต้น');
     Object.assign(s, { phase: 'play', start, ante, pot: 0, round: 1, starter: 0, played: 0, turn: 0, step: 'turn', bet: 0, open: true, log: [],
       players: names.map((name, i) => ({ name, color: COLORS[i], chips: start, loan: 0 })) });
-    undo = [];
+    undo = []; anteDraft = '';
     collectAnte();
     lockUntil = Date.now() + TAP_GUARD;
     commit();
@@ -350,11 +375,14 @@ const actions = {
   payshort: inStep('short', payLoss),
   toresult: inStep('short', () => { s.step = 'result'; commit(); }),
   toturn: inStep('result', () => { s.step = 'turn'; commit(); }),
-  ante: inStep('ante', () => {
-    remember(); collectAnte();
-    s.step = 'turn';
-    lockUntil = Date.now() + TAP_GUARD;
-    commit();
+  ante: inStep('ante', () => payAnte(s.ante)),
+  antenew: inStep('ante', () => {
+    const n = Number(anteDraft);
+    if(!validAnte(n)){ // ไม่วาดใหม่ จะได้เห็นเลขที่กรอกผิด
+      root.querySelector('dialog .tk-err').textContent = `พิมพ์จำนวนเต็ม 1 ถึง ${fmt(s.start)} หรือกดใช้เลขเดิม`;
+      return;
+    }
+    payAnte(n);
   }),
   addopen: inStep('ante', () => {
     if(s.pot > 0 || s.players.length >= MAX) return;
@@ -385,6 +413,7 @@ const actions = {
   undo(){
     if(!undo.length) return;
     s = upgrade(JSON.parse(undo.pop()));
+    anteDraft = '';
     lockUntil = Date.now() + TAP_GUARD;
     commit();
   },
@@ -414,7 +443,7 @@ function onClick(e){
   if(actions[b.dataset.act]) actions[b.dataset.act](b.dataset);
 }
 function onKey(e){
-  const go = { tkBet: actions.play, tkNewName: actions.addplayer }[e.target.id];
+  const go = { tkBet: actions.play, tkAnte: actions.antenew, tkNewName: actions.addplayer }[e.target.id];
   if(e.key === 'Enter' && go && !e.isComposing && Date.now() >= lockUntil){ e.preventDefault(); go(); }
 }
 function onFocus(e){ if(e.target.id === 'tkBet') e.target.select(); } // แตะแล้วพิมพ์ทับได้เลย
@@ -425,6 +454,10 @@ function onInput(e){
     if(t === slide) root.querySelector('#tkBet').value = n;
     else if(validBet(n)) slide.value = n;
     slide.style.setProperty('--p', slidePct(Number(slide.value)) + '%');
+    root.querySelector('dialog .tk-err').textContent = '';
+  } else if(t.id === 'tkAnte'){
+    anteDraft = t.value;
+    root.querySelector('#tkNeedNew').innerHTML = draftNeed();
     root.querySelector('dialog .tk-err').textContent = '';
   } else if(t.id === 'tkNewName'){
     addName = t.value;

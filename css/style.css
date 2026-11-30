@@ -917,3 +917,4 @@ textarea.g-input{ resize:vertical; min-height:96px; line-height:1.7; }
   box-sizing:border-box; width:34px; height:34px; border-radius:50%;
   background:var(--gold); border:5px solid var(--cream); box-shadow:0 2px 8px rgba(0,0,0,.5);
 }
+.tk-need:empty{ display:none; }
