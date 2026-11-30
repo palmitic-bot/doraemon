@@ -2,6 +2,7 @@
 // ถึงตาใคร → เลือกจำนวนที่จะเอาจากกอง (1..กอง) หรือไม่เล่น → ชนะ = ได้จากกอง / แพ้ = เติมเข้ากอง
 // 1 รอบ = ทุกคนได้คนละ 1 ตา (ข้ามก็นับ) ครบรอบหรือกองหมด = จบรอบ แล้วเลื่อนคนเริ่มไป 1 คน
 //   ครบรอบแต่กองยังเหลือ → เล่นต่อไม่ต้องลงเพิ่ม / กองหมด (แม้กลางรอบ) → จบรอบทันที ทุกคนลงใหม่
+// เพิ่มผู้เล่นกลางเกมได้เฉพาะตอนกองหมด ก่อนลงกองใหม่ (ต่อท้ายลำดับ คนเริ่มรอบไม่เปลี่ยน)
 // ชิปไม่พอ → กู้ครั้งละเท่าชิปเริ่มต้น (ชิปใหม่จากธนาคาร ไม่หักกองกลาง) และจดยอดกู้รายคน
 // ยอดคงที่เสมอ: ชิปทุกคน + กองกลาง = ชิปเริ่มต้นทุกคน + ยอดกู้ทั้งหมด
 const KEY = 'palmitic.teetaek.v2';
@@ -10,6 +11,7 @@ const COLORS = ['#e5484d', '#3b82f6', '#22a565', '#8b5cf6', '#f08c2e', '#e255a1'
 const DENOMS = [[500, '#8b5cf6'], [100, '#2b2b33'], [25, '#22a565'], [5, '#e5484d'], [1, '#d9cdb8']];
 
 let root, s, undo, err = '', lockUntil = 0, lastPhase = '';
+let adding = false, addName = ''; // ฟอร์มเพิ่มผู้เล่น (ไม่บันทึกลงเกม)
 
 const esc = (t) => String(t).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => n.toLocaleString('en-US');
@@ -30,7 +32,7 @@ function upgrade(d){
   return d;
 }
 function load(){
-  err = '';
+  err = ''; adding = false; addName = '';
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if(d && d.s && Array.isArray(d.s.players) && Array.isArray(d.s.names)){
@@ -48,7 +50,7 @@ function remember(){
   if(undo.length > MAX_UNDO) undo.shift();
 }
 function note(t){ s.log.unshift(t); s.log.length = Math.min(s.log.length, 20); }
-function commit(){ err = ''; save(); render(); }
+function commit(){ err = ''; adding = false; addName = ''; save(); render(); }
 function fail(msg){ err = msg; render(); }
 
 /* ---------- กติกา ---------- */
@@ -118,6 +120,8 @@ function stacks(total){
 
 /* ---------- หน้าจอ ---------- */
 const roundInfo = () => `รอบ ${s.round} · ตา ${s.played + 1}/${s.players.length}`;
+const slidePct = (n) => (s.pot > 1 ? ((n - 1) / (s.pot - 1)) * 100 : 100);
+const validBet = (n) => Number.isInteger(n) && n >= 1 && n <= s.pot;
 const errLine = () => `<p class="tk-err" role="alert">${esc(err)}</p>`;
 
 function viewSetup(){
@@ -190,12 +194,25 @@ function viewPopup(){
       <button data-act="close">ดูโต๊ะ</button>
     </div>`;
   if(s.step === 'ante'){
+    if(adding) return `
+      ${chip(COLORS[s.players.length], addName.trim() ? initial(addName) : s.players.length + 1, 'big')}
+      <h2 id="tkPopTitle">เพิ่มผู้เล่นคนที่ ${s.players.length + 1}</h2>
+      <p>ได้ชิป ${fmt(s.start)} แล้วลงกองพร้อมทุกคน</p>
+      <input class="g-input tk-newname" id="tkNewName" maxlength="14" value="${esc(addName)}"
+             placeholder="ชื่อผู้เล่นใหม่" aria-label="ชื่อผู้เล่นใหม่" autocomplete="off">
+      ${errLine()}
+      <div class="tk-two">
+        <button class="g-btn ghost" data-act="addcancel">ยกเลิก</button>
+        <button class="g-btn" data-act="addplayer">เพิ่ม</button>
+      </div>`;
     const need = s.players.filter((x) => loanFor(x, s.ante) > 0);
+    const full = s.players.length >= MAX;
     return `
       <h2 id="tkPopTitle">กองกลางหมดแล้ว</h2>
       <p>ลงใหม่คนละ ${fmt(s.ante)} แล้วเริ่มรอบ ${s.round} ที่ <b>${esc(p.name)}</b></p>
       ${need.length ? `<p class="tk-warn">ชิปไม่พอ ต้องกู้ก่อนลง:<br>${need.map((x) => `${esc(x.name)} กู้ ${fmt(loanFor(x, s.ante))}`).join('<br>')}</p>` : ''}
-      <button class="g-btn" data-act="ante">${need.length ? 'กู้แล้วลงกอง' : 'ลงกอง'}</button>${foot}`;
+      <button class="g-btn" data-act="ante">${need.length ? 'กู้แล้วลงกอง' : 'ลงกอง'}</button>
+      <button class="g-btn ghost sm" data-act="addopen" ${full ? 'disabled' : ''}>${full ? `ครบ ${MAX} คนแล้ว` : '+ เพิ่มผู้เล่น'}</button>${foot}`;
   }
   const who = `
     <div class="tk-label">${roundInfo()}${s.played === 0 ? ' · คนเริ่มรอบ' : ''}</div>
@@ -228,7 +245,12 @@ function viewPopup(){
   return `${who}${info}
     <label class="tk-label" for="tkBet">จะเอากี่เหรียญ (1–${fmt(s.pot)})</label>
     <input class="g-input tk-amount" id="tkBet" type="number" inputmode="numeric" min="1" max="${s.pot}"
-           value="${s.bet || ''}" placeholder="กรอกจำนวน" autocomplete="off">
+           value="${s.bet || 1}" placeholder="กรอกจำนวน" autocomplete="off">
+    <div class="tk-slide">
+      <input id="tkSlide" type="range" min="1" max="${s.pot}" step="1" value="${s.bet || 1}"
+             style="--p:${slidePct(s.bet || 1)}%" aria-label="เลื่อนเลือกจำนวน" ${s.pot <= 1 ? 'disabled' : ''}>
+      <div><span>1</span><span>${fmt(s.pot)}</span></div>
+    </div>
     ${errLine()}
     <div class="tk-two">
       <button class="g-btn ghost" data-act="skip">ไม่เล่น</button>
@@ -296,9 +318,9 @@ const actions = {
   play: inStep('turn', () => {
     const n = Number(root.querySelector('#tkBet')?.value);
     if(cur().chips <= 0) return;
-    if(!Number.isInteger(n) || n < 1 || n > s.pot){
-      s.bet = 0;
-      return fail(`กรอกจำนวนเต็ม 1 ถึง ${fmt(s.pot)}`);
+    if(!validBet(n)){ // ไม่วาดใหม่ จะได้เห็นเลขที่กรอกผิด
+      root.querySelector('dialog .tk-err').textContent = `กรอกจำนวนเต็ม 1 ถึง ${fmt(s.pot)}`;
+      return;
     }
     s.bet = n; s.step = 'result';
     lockUntil = Date.now() + TAP_GUARD;
@@ -331,6 +353,30 @@ const actions = {
   ante: inStep('ante', () => {
     remember(); collectAnte();
     s.step = 'turn';
+    lockUntil = Date.now() + TAP_GUARD;
+    commit();
+  }),
+  addopen: inStep('ante', () => {
+    if(s.pot > 0 || s.players.length >= MAX) return;
+    adding = true; addName = ''; err = '';
+    lockUntil = Date.now() + TAP_GUARD;
+    render();
+    root.querySelector('#tkNewName').focus();
+  }),
+  addcancel(){
+    adding = false; addName = ''; err = '';
+    lockUntil = Date.now() + TAP_GUARD;
+    render();
+  },
+  addplayer: inStep('ante', () => {
+    const name = addName.trim(), i = s.players.length;
+    if(!adding || s.pot > 0 || i >= MAX) return;
+    if(!name) return fail('ใส่ชื่อผู้เล่นใหม่ก่อน');
+    if(s.players.some((p) => p.name === name)) return fail('มีชื่อนี้ในวงแล้ว ตั้งให้ต่างกันหน่อย');
+    remember();
+    s.players.push({ name, color: COLORS[i], chips: s.start, loan: 0 });
+    s.names[i] = name; s.count = s.players.length; // ตั้งโต๊ะใหม่คราวหน้าจะมีชื่อนี้ด้วย
+    note(`➕ ${name} เข้าวง ได้ชิป ${fmt(s.start)}`);
     lockUntil = Date.now() + TAP_GUARD;
     commit();
   }),
@@ -368,11 +414,22 @@ function onClick(e){
   if(actions[b.dataset.act]) actions[b.dataset.act](b.dataset);
 }
 function onKey(e){
-  if(e.key === 'Enter' && e.target.id === 'tkBet' && Date.now() >= lockUntil){ e.preventDefault(); actions.play(); }
+  const go = { tkBet: actions.play, tkNewName: actions.addplayer }[e.target.id];
+  if(e.key === 'Enter' && go && !e.isComposing && Date.now() >= lockUntil){ e.preventDefault(); go(); }
 }
+function onFocus(e){ if(e.target.id === 'tkBet') e.target.select(); } // แตะแล้วพิมพ์ทับได้เลย
 function onInput(e){
   const t = e.target;
-  if(t.dataset.name !== undefined){
+  if(t.id === 'tkSlide' || t.id === 'tkBet'){ // แถบเลื่อนกับช่องกรอกเปลี่ยนตามกัน
+    const slide = root.querySelector('#tkSlide'), n = Number(t.value);
+    if(t === slide) root.querySelector('#tkBet').value = n;
+    else if(validBet(n)) slide.value = n;
+    slide.style.setProperty('--p', slidePct(Number(slide.value)) + '%');
+    root.querySelector('dialog .tk-err').textContent = '';
+  } else if(t.id === 'tkNewName'){
+    addName = t.value;
+    root.querySelector('dialog .tk-chip b').textContent = addName.trim() ? initial(addName) : s.players.length + 1;
+  } else if(t.dataset.name !== undefined){
     const i = Number(t.dataset.name);
     s.names[i] = t.value;
     t.parentElement.querySelector('.tk-chip b').textContent = t.value.trim() ? initial(t.value) : i + 1;
@@ -389,6 +446,7 @@ export function mount(c){
   root.addEventListener('click', onClick);
   root.addEventListener('keydown', onKey);
   root.addEventListener('input', onInput);
+  root.addEventListener('focusin', onFocus);
   render();
 }
 export function unmount(){
@@ -396,6 +454,7 @@ export function unmount(){
     root.removeEventListener('click', onClick);
     root.removeEventListener('keydown', onKey);
     root.removeEventListener('input', onInput);
+    root.removeEventListener('focusin', onFocus);
   }
   root = null;
 }
