@@ -13,6 +13,7 @@ const COLORS = ['#e5484d', '#3b82f6', '#22a565', '#8b5cf6', '#f08c2e', '#e255a1'
 const DENOMS = [[500, '#8b5cf6'], [100, '#2b2b33'], [25, '#22a565'], [5, '#e5484d'], [1, '#d9cdb8']];
 
 let root, s, undo, err = '', lockUntil = 0, lastPhase = '';
+let settling = false;             // เปิดหน้าคิดเงินอยู่ (ไม่บันทึกลงเกม)
 let leaving = null;               // null = ปิด, -1 = เลือกชื่อ, 0.. = ยืนยันคนนั้น (ไม่บันทึกลงเกม)
 let anteDraft = '';               // เลขลงกองใหม่ที่พิมพ์ค้างไว้ (ไม่บันทึกลงเกม)
 let adding = false, addName = ''; // ฟอร์มเพิ่มผู้เล่น (ไม่บันทึกลงเกม)
@@ -37,7 +38,7 @@ function upgrade(d){
   return d;
 }
 function load(){
-  err = ''; adding = false; addName = ''; leaving = null; anteDraft = '';
+  err = ''; adding = false; addName = ''; leaving = null; settling = false; anteDraft = '';
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if(d && d.s && Array.isArray(d.s.players) && Array.isArray(d.s.names)){
@@ -55,7 +56,7 @@ function remember(){
   if(undo.length > MAX_UNDO) undo.shift();
 }
 function note(t){ s.log.unshift(t); s.log.length = Math.min(s.log.length, 20); }
-function commit(){ err = ''; adding = false; addName = ''; leaving = null; save(); render(); }
+function commit(){ err = ''; adding = false; addName = ''; leaving = null; settling = false; save(); render(); }
 function fail(msg){ err = msg; render(); }
 
 /* ---------- กติกา ---------- */
@@ -122,6 +123,74 @@ function payLoss(){
   p.chips -= pay; s.pot += pay;
   note(`❌ ${p.name} แพ้ จ่าย ${fmt(pay)}`);
   nextTurn(); commit();
+}
+
+/* ---------- คิดเงิน ---------- */
+// ยอดสุดท้ายรายคน = ชิป + ส่วนแบ่งกองที่เหลือ − กู้ − เงินทุน (อ่านอย่างเดียว ไม่แก้ยอดในเกม)
+// กองที่เหลือแบ่งให้คนในวงเท่ากัน เศษให้คนละ 1 เรียงจากคนที่ถึงตา / ชื่อเดิมที่ออกแล้วกลับมา = รวมเป็นคนเดียว
+function finalBalances(){
+  const n = s.players.length, each = Math.floor(s.pot / n), extra = s.pot % n;
+  const byName = new Map();
+  const add = (p, share) => {
+    const x = byName.get(p.name) || { name: p.name, color: p.color, chips: 0, loan: 0, capital: 0, share: 0, entries: 0 };
+    x.chips += p.chips; x.loan += p.loan; x.capital += s.start; x.share += share; x.entries++;
+    byName.set(p.name, x);
+  };
+  s.players.forEach((p, i) => add(p, each + ((i - s.turn + n) % n < extra ? 1 : 0)));
+  leftList().forEach((p) => add(p, 0));
+  const people = [...byName.values()].map((x) => ({ ...x, amount: x.chips + x.share - x.loan - x.capital }));
+  const lucky = Array.from({ length: extra }, (_, k) => s.players[(s.turn + k) % n].name);
+  return { people, each, lucky };
+}
+
+// หาวิธีโอนที่จำนวนครั้งน้อยที่สุด: amount ติดลบ = โอนออก, บวก = รอรับ (ผลรวมต้องเป็น 0)
+// กลุ่มที่ยอดรวมเป็น 0 ซึ่งมี k คน โอนแค่ k−1 ครั้ง → ยิ่งแบ่งได้หลายกลุ่ม ยิ่งโอนน้อย
+const EXACT_MAX = 18; // เกินนี้ (หลังตัดคู่ที่เท่ากันพอดี) คำนวณแบบครบทุกทางช้าไป จึงใช้วิธีประมาณ
+export function minTransfers(people){
+  if(people.reduce((a, p) => a + p.amount, 0) !== 0) return null;
+  const transfers = [];
+  let rest = people.filter((p) => p.amount !== 0).map((p) => ({ name: p.name, amount: p.amount }));
+  // คู่ที่ยอดตรงกันพอดี โอนครั้งเดียวจบ (ตัดออกก่อนได้ ไม่ทำให้จำนวนครั้งรวมเพิ่ม)
+  for(const a of rest.filter((p) => p.amount < 0)){
+    const b = rest.find((p) => p.amount === -a.amount);
+    if(!b) continue;
+    transfers.push({ from: a.name, to: b.name, amount: b.amount });
+    rest = rest.filter((p) => p !== a && p !== b);
+  }
+  const n = rest.length, exact = n <= EXACT_MAX;
+  let groups = n ? [rest] : [];
+  if(n && exact){
+    // best[mask] = จำนวนกลุ่มยอดศูนย์มากที่สุดเมื่อเลือกคนใน mask
+    const size = 1 << n, sum = new Float64Array(size), best = new Int8Array(size);
+    for(let m = 1; m < size; m++){
+      const low = 31 - Math.clz32(m & -m);
+      sum[m] = sum[m & (m - 1)] + rest[low].amount;
+      let top = 0;
+      for(let i = 0; i < n; i++) if(m & (1 << i)) top = Math.max(top, best[m ^ (1 << i)]);
+      best[m] = top + (sum[m] === 0 ? 1 : 0);
+    }
+    groups = [];
+    for(let m = size - 1; m; ){ // ย้อนเส้นทาง เริ่มกลุ่มใหม่ทุกครั้งที่ยอดที่เหลือเป็น 0
+      if(sum[m] === 0) groups.push([]);
+      const need = best[m] - (sum[m] === 0 ? 1 : 0);
+      const i = rest.findIndex((_, k) => (m & (1 << k)) && best[m ^ (1 << k)] === need);
+      groups[groups.length - 1].push(rest[i]);
+      m ^= 1 << i;
+    }
+  }
+  for(const g of groups){
+    const out = g.filter((p) => p.amount < 0).map((p) => ({ name: p.name, left: -p.amount }));
+    const inn = g.filter((p) => p.amount > 0).map((p) => ({ name: p.name, left: p.amount }));
+    while(out.length && inn.length){
+      out.sort((a, b) => b.left - a.left); inn.sort((a, b) => b.left - a.left);
+      const amount = Math.min(out[0].left, inn[0].left);
+      transfers.push({ from: out[0].name, to: inn[0].name, amount });
+      out[0].left -= amount; inn[0].left -= amount;
+      if(!out[0].left) out.shift();
+      if(!inn[0].left) inn.shift();
+    }
+  }
+  return { transfers, exact };
 }
 
 /* ---------- ชิป ---------- */
@@ -349,7 +418,49 @@ function viewPopup(){
     </div>${foot}`;
 }
 
+function viewSettle(){
+  const { people, each, lucky } = finalBalances();
+  const plan = minTransfers(people);
+  const color = Object.fromEntries(people.map((p) => [p.name, p.color]));
+  const person = (name) => `${chip(color[name], initial(name))}<span class="tk-pname">${esc(name)}</span>`;
+  const potNote = s.pot > 0 ? `กองเหลือ ${fmt(s.pot)} แบ่งคืนคนในวง${each ? `คนละ ${fmt(each)}` : ''}${
+    lucky.length ? `${each ? ' ส่วน' : ' '}เศษ ${fmt(lucky.length)} ให้คนละ 1: ${lucky.map(esc).join(', ')}` : ''}` : '';
+  const pending = s.step === 'result' || s.step === 'short';
+  return `
+    <div class="g-head">
+      <h1 class="g-title">คิดเงิน 💸</h1>
+      <p class="g-sub">คืนเงินทุนคนละ ${fmt(s.start)} และยอดกู้แล้ว (1 ชิป = 1 บาท)</p>
+    </div>
+    ${pending ? `<p class="tk-preview tk-warn">${esc(cur().name)} ยังไม่ได้บันทึกผลตานี้ ยอดด้านล่างยังไม่รวม</p>` : ''}
+    ${!plan ? '<p class="tk-preview tk-warn" role="alert">ยอดรวมไม่ลงตัว จึงยังบอกไม่ได้ว่าใครต้องโอนให้ใคร</p>' : `
+      <div class="tk-panel">
+        <div class="tk-label">${plan.transfers.length ? `โอนทั้งหมด ${plan.transfers.length} ครั้ง${plan.exact ? ' (น้อยที่สุดแล้ว)' : ' (คนเยอะมาก อาจยังไม่ใช่จำนวนน้อยที่สุด)'}` : 'ทุกคนเท่าทุน ไม่ต้องโอน 🎉'}</div>
+        ${plan.transfers.map((x) => `
+          <div class="tk-transfer">
+            <div class="tk-side">${person(x.from)}</div>
+            <div class="tk-arrow"><b>${fmt(x.amount)}</b><span>โอนให้ →</span></div>
+            <div class="tk-side">${person(x.to)}</div>
+          </div>`).join('')}
+      </div>`}
+    <div class="tk-label tk-lefthead">ยอดรายคน</div>
+    <div class="tk-players">
+      ${people.sort((a, b) => b.amount - a.amount).map((p) => `
+        <div class="tk-player tk-final">
+          ${chip(p.color, initial(p.name))}
+          <div class="tk-who">
+            <div class="tk-pname">${esc(p.name)}</div>
+            <div class="tk-label">ชิป ${fmt(p.chips)}${p.share ? ` + กอง ${fmt(p.share)}` : ''}${p.loan ? ` − กู้ ${fmt(p.loan)}` : ''} − ทุน ${fmt(p.capital)}${
+              p.entries > 1 ? ` · รวม ${p.entries} ครั้งที่เข้าวง` : ''}</div>
+          </div>
+          <div class="tk-out"><span class="${netClass(p.amount)}">${p.amount < 0 ? 'โอนออก' : p.amount > 0 ? 'รอรับ' : 'เท่าทุน'}</span><b>${fmt(Math.abs(p.amount))}</b></div>
+        </div>`).join('')}
+    </div>
+    ${potNote ? `<p class="tk-preview">${potNote}</p>` : ''}
+    <button class="g-btn" data-act="settleclose">กลับหน้าสรุป</button>`;
+}
+
 function viewSummary(){
+  if(settling) return viewSettle();
   const rank = s.players.map((p) => ({ ...p, net: gainOf(p) })).sort((a, b) => b.net - a.net);
   return `
     <div class="g-head">
@@ -371,7 +482,8 @@ function viewSummary(){
     ${s.pot > 0 ? `
       <p class="tk-preview">ยังมีกองกลางค้างอยู่ ${fmt(s.pot)}</p>
       ${s.pot >= s.players.length ? '<button class="g-btn ghost sm" data-act="split">แบ่งกองคืนเท่าๆ กัน</button>' : ''}` : ''}
-    <button class="g-btn" data-act="back">กลับไปเล่นต่อ</button>
+    <button class="g-btn" data-act="settle">💸 คิดเงิน ใครโอนให้ใคร</button>
+    <button class="g-btn ghost" data-act="back">กลับไปเล่นต่อ</button>
     <button class="g-btn ghost sm" data-act="reset">จบเกม ตั้งโต๊ะใหม่</button>`;
 }
 
@@ -527,6 +639,8 @@ const actions = {
     if(s.pot <= 0 && s.played > 0) newRound(); // กองหมดกลางรอบ = จบรอบ (ถ้ารอบยังไม่เริ่ม คนเริ่มคงเดิม)
     commit();
   },
+  settle(){ if(s.phase === 'summary'){ settling = true; render(); window.scrollTo(0, 0); } },
+  settleclose(){ settling = false; render(); window.scrollTo(0, 0); },
   back(){ s.phase = 'play'; s.open = false; commit(); },
   reset(){
     if(!window.confirm('จบเกมนี้แล้วตั้งโต๊ะใหม่? ยอดชิปและยอดกู้จะหายทั้งหมด (ชื่อกับกติกายังอยู่)')) return;
