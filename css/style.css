@@ -891,3 +891,4 @@ textarea.g-input{ resize:vertical; min-height:96px; line-height:1.7; }
 .tk input[type=number]{ appearance:textfield; -moz-appearance:textfield; }
 .tk input[type=number]::-webkit-inner-spin-button,
 .tk input[type=number]::-webkit-outer-spin-button{ -webkit-appearance:none; margin:0; }
+.tk-first{ font-size:12px; font-weight:500; color:var(--gold); }

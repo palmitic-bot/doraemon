@@ -1,5 +1,7 @@
 // teetaek.js — โต๊ะชิป "ตีแตก": ใช้คู่กับไพ่จริง ผลัดกันเล่นทีละคน (มือถือเครื่องเดียว)
 // ถึงตาใคร → เลือกจำนวนที่จะเอาจากกอง (1..กอง) หรือไม่เล่น → ชนะ = ได้จากกอง / แพ้ = เติมเข้ากอง
+// 1 รอบ = ทุกคนได้คนละ 1 ตา (ข้ามก็นับ) ครบรอบหรือกองหมด = จบรอบ แล้วเลื่อนคนเริ่มไป 1 คน
+//   ครบรอบแต่กองยังเหลือ → เล่นต่อไม่ต้องลงเพิ่ม / กองหมด (แม้กลางรอบ) → จบรอบทันที ทุกคนลงใหม่
 // ชิปไม่พอ → กู้ครั้งละเท่าชิปเริ่มต้น (ชิปใหม่จากธนาคาร ไม่หักกองกลาง) และจดยอดกู้รายคน
 // ยอดคงที่เสมอ: ชิปทุกคน + กองกลาง = ชิปเริ่มต้นทุกคน + ยอดกู้ทั้งหมด
 const KEY = 'palmitic.teetaek.v2';
@@ -16,14 +18,23 @@ const signed = (n) => (n > 0 ? '+' : '') + fmt(n);
 // step: turn = เลือกจำนวน/ไม่เล่น, result = ชนะ/แพ้, short = แพ้แต่ชิปไม่พอ, ante = กองหมด ลงใหม่
 function fresh(){
   return { phase: 'setup', count: 5, names: Array(MAX).fill(''), start: '50', ante: '1',
-           players: [], pot: 0, turn: 0, step: 'turn', bet: 0, open: true, log: [] };
+           players: [], pot: 0, round: 1, starter: 0, played: 0, turn: 0, step: 'turn', bet: 0, open: true, log: [] };
+}
+// เกมที่บันทึกไว้ก่อนมีระบบรอบ (รวมถึงจุดย้อนกลับ) ยังไม่มีข้อมูลรอบ → เติมให้เล่นต่อได้
+function upgrade(d){
+  if(d.round === undefined){
+    d.round = 1;
+    d.starter = d.step === 'ante' ? d.turn : 0;
+    d.played = d.step === 'ante' ? 0 : d.turn;
+  }
+  return d;
 }
 function load(){
   err = '';
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if(d && d.s && Array.isArray(d.s.players) && Array.isArray(d.s.names)){
-      s = d.s; undo = Array.isArray(d.undo) ? d.undo : [];
+      s = upgrade(d.s); undo = Array.isArray(d.undo) ? d.undo : [];
       return;
     }
   } catch(e){ /* ข้อมูลเสีย/ปิด storage → เริ่มใหม่ */ }
@@ -58,8 +69,17 @@ function collectAnte(){
   });
   note(`ทุกคนลงกองคนละ ${fmt(s.ante)}`);
 }
+function newRound(){
+  s.round++;
+  s.starter = (s.starter + 1) % s.players.length; // นับจากคนเริ่มรอบก่อน ไม่ใช่คนที่ทำกองหมด
+  s.turn = s.starter;
+  s.played = 0;
+  note(`🔄 รอบ ${s.round} เริ่มที่ ${cur().name}${s.pot > 0 ? ` (กองเหลือ ${fmt(s.pot)} ไม่ต้องลงเพิ่ม)` : ' (กองหมด ลงใหม่)'}`);
+}
 function nextTurn(){
-  s.turn = (s.turn + 1) % s.players.length;
+  s.played++;
+  if(s.pot <= 0 || s.played >= s.players.length) newRound();
+  else s.turn = (s.turn + 1) % s.players.length;
   s.bet = 0; s.open = true;
   s.step = s.pot > 0 ? 'turn' : 'ante';
   lockUntil = Date.now() + TAP_GUARD; // กันแตะเบิ้ลไปโดนปุ่มของคนถัดไป
@@ -97,6 +117,7 @@ function stacks(total){
 }
 
 /* ---------- หน้าจอ ---------- */
+const roundInfo = () => `รอบ ${s.round} · ตา ${s.played + 1}/${s.players.length}`;
 const errLine = () => `<p class="tk-err" role="alert">${esc(err)}</p>`;
 
 function viewSetup(){
@@ -137,7 +158,7 @@ function viewPlay(){
                   short: `${cur().name} ต้องกู้`, ante: 'ลงกองใหม่' }[s.step];
   return `
     <div class="tk-pot">
-      <div class="tk-label">กองกลาง</div>
+      <div class="tk-label">กองกลาง · ${roundInfo()}</div>
       <div class="tk-total">${fmt(s.pot)}</div>
       <div class="tk-stacks">${stacks(s.pot)}</div>
     </div>
@@ -147,7 +168,7 @@ function viewPlay(){
         <div class="tk-player ${i === s.turn ? 'now' : ''}">
           ${chip(p.color, initial(p.name))}
           <div class="tk-who">
-            <div class="tk-pname">${esc(p.name)}</div>
+            <div class="tk-pname">${esc(p.name)}${i === s.starter ? ' <span class="tk-first">เริ่มรอบนี้</span>' : ''}</div>
             ${p.loan ? `<div class="tk-loan">กู้ ${fmt(p.loan)}</div>` : ''}
           </div>
           <div class="tk-bal">${fmt(p.chips)}</div>
@@ -172,11 +193,12 @@ function viewPopup(){
     const need = s.players.filter((x) => loanFor(x, s.ante) > 0);
     return `
       <h2 id="tkPopTitle">กองกลางหมดแล้ว</h2>
-      <p>ลงใหม่คนละ ${fmt(s.ante)} แล้วต่อที่ตาของ ${esc(p.name)}</p>
+      <p>ลงใหม่คนละ ${fmt(s.ante)} แล้วเริ่มรอบ ${s.round} ที่ <b>${esc(p.name)}</b></p>
       ${need.length ? `<p class="tk-warn">ชิปไม่พอ ต้องกู้ก่อนลง:<br>${need.map((x) => `${esc(x.name)} กู้ ${fmt(loanFor(x, s.ante))}`).join('<br>')}</p>` : ''}
       <button class="g-btn" data-act="ante">${need.length ? 'กู้แล้วลงกอง' : 'ลงกอง'}</button>${foot}`;
   }
   const who = `
+    <div class="tk-label">${roundInfo()}${s.played === 0 ? ' · คนเริ่มรอบ' : ''}</div>
     ${chip(p.color, initial(p.name), 'big')}
     <h2 id="tkPopTitle">${s.step === 'turn' ? 'ตาของ ' : ''}${esc(p.name)}</h2>`;
   if(s.step === 'short'){
@@ -264,7 +286,7 @@ const actions = {
     if(new Set(names).size < names.length) return fail('มีชื่อซ้ำกัน ตั้งให้ต่างกันหน่อย');
     if(!ok(start, 1000000)) return fail('ชิปเริ่มต้นต้องเป็นเลขจำนวนเต็ม 1–1,000,000');
     if(!ok(ante, start)) return fail('เงินลงกองต้องเป็นจำนวนเต็มตั้งแต่ 1 และไม่เกินชิปเริ่มต้น');
-    Object.assign(s, { phase: 'play', start, ante, pot: 0, turn: 0, step: 'turn', bet: 0, open: true, log: [],
+    Object.assign(s, { phase: 'play', start, ante, pot: 0, round: 1, starter: 0, played: 0, turn: 0, step: 'turn', bet: 0, open: true, log: [],
       players: names.map((name, i) => ({ name, color: COLORS[i], chips: start, loan: 0 })) });
     undo = [];
     collectAnte();
@@ -316,7 +338,7 @@ const actions = {
   close(){ s.open = false; commit(); },
   undo(){
     if(!undo.length) return;
-    s = JSON.parse(undo.pop());
+    s = upgrade(JSON.parse(undo.pop()));
     lockUntil = Date.now() + TAP_GUARD;
     commit();
   },
@@ -329,6 +351,7 @@ const actions = {
     s.pot -= each * s.players.length;
     s.bet = 0; s.step = s.pot > 0 ? 'turn' : 'ante'; // กองเปลี่ยน จำนวนที่กรอกค้างไว้ใช้ไม่ได้แล้ว
     note(`แบ่งกองคืนคนละ ${fmt(each)}`);
+    if(s.pot <= 0 && s.played > 0) newRound(); // กองหมดกลางรอบ = จบรอบ (ถ้ารอบยังไม่เริ่ม คนเริ่มคงเดิม)
     commit();
   },
   back(){ s.phase = 'play'; s.open = false; commit(); },
