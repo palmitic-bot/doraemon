@@ -4,19 +4,22 @@
 //   ครบรอบแต่กองยังเหลือ → เล่นต่อไม่ต้องลงเพิ่ม / กองหมด (แม้กลางรอบ) → จบรอบทันที ทุกคนลงใหม่
 // กองหมด: พิมพ์จำนวนลงกองใหม่ หรือใช้เลขเดิม (เลขล่าสุดที่ใช้จะเป็น "เลขเดิม" ของครั้งถัดไป)
 // เพิ่มผู้เล่นกลางเกมได้เฉพาะตอนกองหมด ก่อนลงกองใหม่ (ต่อท้ายลำดับ คนเริ่มรอบไม่เปลี่ยน)
+// ออกจากวงได้เฉพาะตอนกองหมดเช่นกัน ยอดตอนออกเก็บใน s.left (เกมเก่าไม่มี s.left = ยังไม่มีใครออก)
 // ชิปไม่พอ → กู้ครั้งละเท่าชิปเริ่มต้น (ชิปใหม่จากธนาคาร ไม่หักกองกลาง) และจดยอดกู้รายคน
-// ยอดคงที่เสมอ: ชิปทุกคน + กองกลาง = ชิปเริ่มต้นทุกคน + ยอดกู้ทั้งหมด
+// ยอดคงที่เสมอ (รวมคนที่ออกแล้ว): ชิปทุกคน + กองกลาง = ชิปเริ่มต้นทุกคน + ยอดกู้ทั้งหมด
 const KEY = 'palmitic.teetaek.v2';
 const MIN = 2, MAX = 8, MAX_UNDO = 30, TAP_GUARD = 350;
 const COLORS = ['#e5484d', '#3b82f6', '#22a565', '#8b5cf6', '#f08c2e', '#e255a1', '#159fb0', '#6b7280'];
 const DENOMS = [[500, '#8b5cf6'], [100, '#2b2b33'], [25, '#22a565'], [5, '#e5484d'], [1, '#d9cdb8']];
 
 let root, s, undo, err = '', lockUntil = 0, lastPhase = '';
+let leaving = null;               // null = ปิด, -1 = เลือกชื่อ, 0.. = ยืนยันคนนั้น (ไม่บันทึกลงเกม)
 let anteDraft = '';               // เลขลงกองใหม่ที่พิมพ์ค้างไว้ (ไม่บันทึกลงเกม)
 let adding = false, addName = ''; // ฟอร์มเพิ่มผู้เล่น (ไม่บันทึกลงเกม)
 
 const esc = (t) => String(t).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => n.toLocaleString('en-US');
+const gainText = (n) => (n > 0 ? `ได้ ${fmt(n)}` : n < 0 ? `เสีย ${fmt(-n)}` : 'เท่าทุน');
 const signed = (n) => (n > 0 ? '+' : '') + fmt(n);
 
 // step: turn = เลือกจำนวน/ไม่เล่น, result = ชนะ/แพ้, short = แพ้แต่ชิปไม่พอ, ante = กองหมด ลงใหม่
@@ -34,7 +37,7 @@ function upgrade(d){
   return d;
 }
 function load(){
-  err = ''; adding = false; addName = ''; anteDraft = '';
+  err = ''; adding = false; addName = ''; leaving = null; anteDraft = '';
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if(d && d.s && Array.isArray(d.s.players) && Array.isArray(d.s.names)){
@@ -52,11 +55,25 @@ function remember(){
   if(undo.length > MAX_UNDO) undo.shift();
 }
 function note(t){ s.log.unshift(t); s.log.length = Math.min(s.log.length, 20); }
-function commit(){ err = ''; adding = false; addName = ''; save(); render(); }
+function commit(){ err = ''; adding = false; addName = ''; leaving = null; save(); render(); }
 function fail(msg){ err = msg; render(); }
 
 /* ---------- กติกา ---------- */
 const cur = () => s.players[s.turn];
+const leftList = () => s.left || [];
+const netOf = (p) => p.chips - p.loan;       // สุทธิ
+const gainOf = (p) => netOf(p) - s.start;    // ได้/เสีย
+// สีที่ยังไม่มีใครใช้ (เลี่ยงสีคนที่ออกไปแล้วก่อน ถ้าหมดค่อยใช้ซ้ำกับคนที่ออก)
+function nextColor(){
+  const used = s.players.map((p) => p.color), gone = leftList().map((p) => p.color);
+  const free = COLORS.filter((c) => !used.includes(c));
+  return free.find((c) => !gone.includes(c)) || free[0];
+}
+// ลำดับคนเริ่มหลังคนที่ i ออก: ถ้าคนเริ่มออกเอง ให้คนถัดไปเริ่มแทน
+function starterAfterLeave(i){
+  const n = s.players.length - 1;
+  return (i < s.starter ? s.starter - 1 : s.starter) % n;
+}
 // ต้องกู้กี่ชิป (ทีละเท่าชิปเริ่มต้น) ถึงจะจ่าย amount ได้
 const loanFor = (p, amount) => Math.ceil(Math.max(0, amount - p.chips) / s.start) * s.start;
 
@@ -177,6 +194,24 @@ function viewSetup(){
     <button class="g-btn" data-act="start">เริ่มเล่น 🃏</button>`;
 }
 
+const netClass = (n) => (n < 0 ? 'neg' : n > 0 ? 'pos' : '');
+function leftView(){
+  if(!leftList().length) return '';
+  return `
+    <div class="tk-label tk-lefthead">🚪 ออกจากวงแล้ว (ยอดตอนออก)</div>
+    <div class="tk-players">
+      ${leftList().map((p) => `
+        <div class="tk-player gone">
+          ${chip(p.color, initial(p.name))}
+          <div class="tk-who">
+            <div class="tk-pname">${esc(p.name)}</div>
+            <div class="tk-label">ออกก่อนรอบ ${fmt(p.round)} · ชิป ${fmt(p.chips)} · กู้ ${fmt(p.loan)}</div>
+          </div>
+          <div class="tk-out"><b>สุทธิ ${fmt(netOf(p))}</b><span class="${netClass(gainOf(p))}">${gainText(gainOf(p))}</span></div>
+        </div>`).join('')}
+    </div>`;
+}
+
 function viewPlay(){
   const label = { turn: `ตาของ ${cur().name}`, result: `${cur().name} ชนะหรือแพ้?`,
                   short: `${cur().name} ต้องกู้`, ante: 'ลงกองใหม่' }[s.step];
@@ -202,6 +237,7 @@ function viewPlay(){
       <button class="g-btn ghost sm" data-act="undo" ${undo.length ? '' : 'disabled'}>↩ ย้อนกลับ</button>
       <button class="g-btn ghost sm" data-act="summary">สรุปยอด</button>
     </div>
+    ${leftView()}
     ${s.log.length ? `<div class="tk-log">${s.log.slice(0, 8).map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : ''}
     ${s.open ? `<dialog class="tk-pop" tabindex="-1" autofocus aria-labelledby="tkPopTitle">${viewPopup()}</dialog>` : ''}`;
 }
@@ -215,7 +251,7 @@ function viewPopup(){
     </div>`;
   if(s.step === 'ante'){
     if(adding) return `
-      ${chip(COLORS[s.players.length], addName.trim() ? initial(addName) : s.players.length + 1, 'big')}
+      ${chip(nextColor(), addName.trim() ? initial(addName) : s.players.length + 1, 'big')}
       <h2 id="tkPopTitle">เพิ่มผู้เล่นคนที่ ${s.players.length + 1}</h2>
       <p>ได้ชิป ${fmt(s.start)} แล้วลงกองพร้อมทุกคน</p>
       <input class="g-input tk-newname" id="tkNewName" maxlength="14" value="${esc(addName)}"
@@ -225,7 +261,33 @@ function viewPopup(){
         <button class="g-btn ghost" data-act="addcancel">ยกเลิก</button>
         <button class="g-btn" data-act="addplayer">เพิ่ม</button>
       </div>`;
-    const full = s.players.length >= MAX;
+    if(leaving === -1) return `
+      <h2 id="tkPopTitle">ใครจะออกจากวง?</h2>
+      <div class="tk-picks">
+        ${s.players.map((x, i) => `
+          <button class="tk-pick" data-act="leavepick" data-i="${i}">
+            ${chip(x.color, initial(x.name))}
+            <span class="tk-who"><span class="tk-pname">${esc(x.name)}</span><small>สุทธิ ${fmt(netOf(x))}</small></span>
+          </button>`).join('')}
+      </div>
+      <button class="g-btn ghost sm" data-act="leavecancel">ยกเลิก</button>`;
+    if(leaving !== null){
+      const x = s.players[leaving];
+      const rest = s.players.filter((_, i) => i !== leaving);
+      return `
+        ${chip(x.color, initial(x.name), 'big')}
+        <h2 id="tkPopTitle">${esc(x.name)} จะออกจากวง?</h2>
+        <p>มีชิป ${fmt(x.chips)} − กู้ ${fmt(x.loan)}</p>
+        <p>สุทธิ <b class="tk-bet">${fmt(netOf(x))}</b></p>
+        <p class="tk-net ${netClass(gainOf(x))}">${gainText(gainOf(x))}</p>
+        <p class="tk-label">เทียบกับชิปเริ่มต้น ${fmt(s.start)}</p>
+        ${leaving === s.starter ? `<p>รอบ ${s.round} จะเริ่มที่ <b>${esc(rest[starterAfterLeave(leaving)].name)}</b> แทน</p>` : ''}
+        <div class="tk-two">
+          <button class="g-btn ghost" data-act="leaveopen">กลับ</button>
+          <button class="g-btn alt" data-act="leave">ยืนยันออก</button>
+        </div>`;
+    }
+    const full = s.players.length >= MAX, few = s.players.length <= MIN;
     return `
       <h2 id="tkPopTitle">กองกลางหมดแล้ว</h2>
       <p>ลงกองใหม่ แล้วเริ่มรอบ ${s.round} ที่ <b>${esc(p.name)}</b></p>
@@ -237,7 +299,11 @@ function viewPopup(){
       <button class="g-btn" data-act="antenew">ลงกองตามเลขที่พิมพ์</button>
       <button class="g-btn ghost" data-act="ante">ใช้เลขเดิม (คนละ ${fmt(s.ante)})</button>
       ${anteNeed(s.ante)}
-      <button class="g-btn ghost sm" data-act="addopen" ${full ? 'disabled' : ''}>${full ? `ครบ ${MAX} คนแล้ว` : '+ เพิ่มผู้เล่น'}</button>${foot}`;
+      <div class="tk-two">
+        <button class="g-btn ghost sm" data-act="addopen" ${full ? 'disabled' : ''}>${full ? `ครบ ${MAX} คนแล้ว` : '+ เพิ่มผู้เล่น'}</button>
+        <button class="g-btn ghost sm" data-act="leaveopen" ${few ? 'disabled' : ''}>🚪 ออกจากวง</button>
+      </div>
+      ${few ? `<p class="tk-label">เหลือ ${MIN} คน ออกเพิ่มไม่ได้ ถ้าจะเลิกให้กด ดูโต๊ะ → สรุปยอด</p>` : ''}${foot}`;
   }
   const who = `
     <div class="tk-label">${roundInfo()}${s.played === 0 ? ' · คนเริ่มรอบ' : ''}</div>
@@ -284,7 +350,7 @@ function viewPopup(){
 }
 
 function viewSummary(){
-  const rank = s.players.map((p) => ({ ...p, net: p.chips - p.loan - s.start })).sort((a, b) => b.net - a.net);
+  const rank = s.players.map((p) => ({ ...p, net: gainOf(p) })).sort((a, b) => b.net - a.net);
   return `
     <div class="g-head">
       <h1 class="g-title">สรุปยอด 🏆</h1>
@@ -298,9 +364,10 @@ function viewSummary(){
             <div class="tk-pname">${esc(p.name)}</div>
             <div class="tk-label">มี ${fmt(p.chips)} · ${p.loan ? `<span class="tk-loan">กู้ ${fmt(p.loan)}</span>` : 'ไม่ได้กู้'}</div>
           </div>
-          <div class="tk-net ${p.net < 0 ? 'neg' : p.net > 0 ? 'pos' : ''}">${signed(p.net)}</div>
+          <div class="tk-net ${netClass(p.net)}">${signed(p.net)}</div>
         </div>`).join('')}
     </div>
+    ${leftView()}
     ${s.pot > 0 ? `
       <p class="tk-preview">ยังมีกองกลางค้างอยู่ ${fmt(s.pot)}</p>
       ${s.pot >= s.players.length ? '<button class="g-btn ghost sm" data-act="split">แบ่งกองคืนเท่าๆ กัน</button>' : ''}` : ''}
@@ -322,7 +389,7 @@ function render(){
 }
 
 /* ---------- ปุ่ม / ช่องกรอก ---------- */
-const inStep = (step, fn) => () => { if(s.phase === 'play' && s.step === step) fn(); };
+const inStep = (step, fn) => (d) => { if(s.phase === 'play' && s.step === step) fn(d); };
 const actions = {
   count(d){ s.count = Math.min(MAX, Math.max(MIN, s.count + Number(d.d))); commit(); },
   start(){
@@ -333,7 +400,7 @@ const actions = {
     if(new Set(names).size < names.length) return fail('มีชื่อซ้ำกัน ตั้งให้ต่างกันหน่อย');
     if(!ok(start, 1000000)) return fail('ชิปเริ่มต้นต้องเป็นเลขจำนวนเต็ม 1–1,000,000');
     if(!ok(ante, start)) return fail('เงินลงกองต้องเป็นจำนวนเต็มตั้งแต่ 1 และไม่เกินชิปเริ่มต้น');
-    Object.assign(s, { phase: 'play', start, ante, pot: 0, round: 1, starter: 0, played: 0, turn: 0, step: 'turn', bet: 0, open: true, log: [],
+    Object.assign(s, { phase: 'play', start, ante, pot: 0, round: 1, starter: 0, played: 0, turn: 0, step: 'turn', bet: 0, open: true, log: [], left: [],
       players: names.map((name, i) => ({ name, color: COLORS[i], chips: start, loan: 0 })) });
     undo = []; anteDraft = '';
     collectAnte();
@@ -402,9 +469,40 @@ const actions = {
     if(!name) return fail('ใส่ชื่อผู้เล่นใหม่ก่อน');
     if(s.players.some((p) => p.name === name)) return fail('มีชื่อนี้ในวงแล้ว ตั้งให้ต่างกันหน่อย');
     remember();
-    s.players.push({ name, color: COLORS[i], chips: s.start, loan: 0 });
+    s.players.push({ name, color: nextColor(), chips: s.start, loan: 0 });
     s.names[i] = name; s.count = s.players.length; // ตั้งโต๊ะใหม่คราวหน้าจะมีชื่อนี้ด้วย
     note(`➕ ${name} เข้าวง ได้ชิป ${fmt(s.start)}`);
+    lockUntil = Date.now() + TAP_GUARD;
+    commit();
+  }),
+  leaveopen: inStep('ante', () => {
+    if(s.pot > 0 || s.players.length <= MIN) return;
+    leaving = -1; err = '';
+    lockUntil = Date.now() + TAP_GUARD;
+    render();
+  }),
+  leavepick: inStep('ante', (d) => {
+    const i = Number(d.i);
+    if(leaving !== -1 || !s.players[i]) return;
+    leaving = i;
+    lockUntil = Date.now() + TAP_GUARD;
+    render();
+  }),
+  leavecancel(){
+    leaving = null;
+    lockUntil = Date.now() + TAP_GUARD;
+    render();
+  },
+  leave: inStep('ante', () => {
+    const i = leaving, p = s.players[i];
+    if(!p || s.pot > 0 || s.players.length <= MIN) return;
+    remember();
+    s.left = [...leftList(), { ...p, round: s.round }];
+    s.starter = s.turn = starterAfterLeave(i); // คิดก่อนเอาคนออก
+    s.players.splice(i, 1);
+    s.names = Array.from({ length: MAX }, (_, k) => s.players[k]?.name || ''); // ตั้งโต๊ะใหม่จะไม่มีคนที่ออก
+    s.count = s.players.length;
+    note(`🚪 ${p.name} ออกจากวง สุทธิ ${fmt(netOf(p))} (${gainText(gainOf(p))})`);
     lockUntil = Date.now() + TAP_GUARD;
     commit();
   }),
