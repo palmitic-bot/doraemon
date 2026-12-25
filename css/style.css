@@ -941,3 +941,100 @@ textarea.g-input{ resize:vertical; min-height:96px; line-height:1.7; }
 .tk-arrow{ text-align:center; font-size:13px; color:var(--cream-dim); }
 .tk-arrow b{ display:block; font:800 24px/1.2 'Kanit',sans-serif; color:var(--gold); }
 .tk-final .tk-out b{ font:700 19px/1.25 'Kanit',sans-serif; }
+
+/* ============================================================
+   จับฉลากปีใหม่ (newyear)
+   ============================================================ */
+#nyView{ overflow-wrap:anywhere; }
+#nyView .g-sub{ margin:4px 0 0; }
+.ny-wide{ width:100%; max-width:340px; }
+#nyView .ny-names{ min-height:220px; font-size:17px; }
+.ny-count{ margin:-6px 0 0; font-size:14px; color:var(--cream-dim); text-align:center; }
+.ny-count.bad{ color:#ff8fb3; }
+.ny-check{ display:flex; align-items:center; gap:10px; min-height:44px; font-size:15px; cursor:pointer; }
+.ny-check input{ width:20px; height:20px; accent-color:var(--gold); }
+.ny-pick{ display:flex; flex-wrap:wrap; gap:9px; justify-content:center; width:100%; padding-bottom:140px; }
+.ny-pick button{
+  min-height:44px; max-width:100%; padding:8px 18px; border-radius:100px; cursor:pointer;
+  font:500 16px 'Kanit',sans-serif; color:var(--cream); background:rgba(255,255,255,.05); border:1px solid var(--line);
+}
+.ny-pick button[aria-pressed="true"]{ background:var(--gold); border-color:var(--gold); color:var(--ink); font-weight:700; }
+.ny-dock{
+  position:fixed; z-index:45; left:0; right:0; bottom:calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding:22px 18px 12px;
+  display:flex; flex-direction:column; align-items:center; gap:10px; background:linear-gradient(transparent, #100d15 22%);
+}
+.ny-turn{ text-align:center; }
+.ny-turn .g-title{ margin-top:10px; }
+.ny-turn .g-title span{ color:var(--gold); }
+.ny-stage{
+  position:relative; width:min(88vw,48vh,400px); min-width:250px; aspect-ratio:1; margin-top:12px; border-radius:50%; cursor:pointer;
+  background:#3a1530; box-shadow:0 0 0 2px rgba(234,185,73,.55), 0 18px 44px rgba(0,0,0,.5);
+}
+.ny-wheel{ position:absolute; inset:6%; width:88%; height:88%; border-radius:50%; will-change:transform; }
+.ny-hub{
+  position:absolute; inset:0; margin:auto; width:19%; height:19%; border-radius:50%; display:grid; place-items:center;
+  font-size:26px; background:var(--ink-2); border:3px solid var(--gold);
+}
+.ny-flap{
+  position:absolute; z-index:3; top:-5%; left:50%; width:26px; height:38px; transform:translateX(-50%); transform-origin:50% 20%;
+  background:var(--cream); clip-path:polygon(50% 100%, 0 26%, 18% 0, 82% 0, 100% 26%);
+}
+.ny-bulb{ position:absolute; inset:0; transform:rotate(var(--a)); pointer-events:none; }
+.ny-bulb::before{
+  content:""; position:absolute; top:1.6%; left:50%; width:8px; height:8px; margin-left:-4px; border-radius:50%;
+  background:#ffe9ad; animation:nyBlink .9s steps(2,jump-none) var(--d) infinite alternate;
+}
+.ny-stage.spinning .ny-bulb::before{ animation-duration:.2s; }
+@keyframes nyBlink{ from{ opacity:1; } to{ opacity:.28; } }
+.ny-live{ margin:0; min-height:1.5em; max-width:100%; text-align:center; font:700 20px/1.5 'Kanit',sans-serif; color:var(--cream); }
+.ny-chain{ display:flex; align-items:center; gap:8px; width:100%; overflow-x:auto; padding:4px 0; scrollbar-width:none; }
+.ny-chain::before, .ny-chain::after{ content:""; margin:auto; }
+.ny-chain::-webkit-scrollbar{ display:none; }
+.ny-chain span{ flex:0 0 auto; font-size:14px; padding:5px 12px; border-radius:100px; background:rgba(255,255,255,.06); }
+.ny-chain b{ color:var(--gold); }
+.ny-tools .g-btn, #nyView .g-row .g-btn{ min-height:44px; }
+
+.ny-reveal{
+  position:fixed; inset:0; z-index:60; display:none; place-items:center; padding:20px; overflow:auto;
+  background:rgba(13,11,18,.9);
+}
+.ny-reveal.on{ display:grid; }
+.ny-pop{ width:100%; max-width:420px; text-align:center; display:flex; flex-direction:column; align-items:center; overflow-wrap:anywhere; }
+.ny-giver{ margin:26px 0 0; font-size:18px; color:var(--cream-dim); }
+.ny-giver b{ color:var(--cream); }
+.ny-name{ margin:2px 0 18px; font:800 clamp(36px,12vw,60px)/1.35 'Kanit',sans-serif; color:var(--gold); opacity:0; transform:scale(.4); }
+.ny-pop .ny-wide{ margin-top:14px; }
+.ny-reveal.open .ny-name{ opacity:1; transform:none; transition:transform .5s cubic-bezier(.2,1.7,.4,1), opacity .15s; }
+.ny-gift{ position:relative; width:120px; height:116px; animation:nyShake .14s linear infinite alternate; }
+.ny-gift i{ position:absolute; display:block; }
+.ny-box{ left:8px; right:8px; bottom:0; height:78px; border-radius:4px 4px 10px 10px;
+  background:linear-gradient(90deg, transparent 42%, var(--gold) 42% 58%, transparent 58%), var(--pink); }
+.ny-lid{ left:0; right:0; top:14px; height:28px; border-radius:7px; z-index:2;
+  background:linear-gradient(90deg, transparent 43%, #f7d374 43% 57%, transparent 57%), #e2437a; }
+.ny-lid::before, .ny-lid::after{ content:""; position:absolute; bottom:100%; left:50%; width:28px; height:18px; border:5px solid var(--gold); border-radius:50% 50% 50% 0; margin-left:-30px; }
+.ny-lid::after{ margin-left:2px; border-radius:50% 50% 0 50%; }
+.ny-rays{ inset:-90px; border-radius:50%; opacity:0;
+  background:repeating-conic-gradient(rgba(234,185,73,.3) 0 12deg, transparent 12deg 30deg);
+  -webkit-mask:radial-gradient(closest-side, #000 25%, transparent); mask:radial-gradient(closest-side, #000 25%, transparent); }
+.ny-reveal.open .ny-gift{ animation:none; }
+.ny-reveal.open .ny-lid{ transform:translate(46px,-52px) rotate(32deg); transition:transform .4s cubic-bezier(.2,1.2,.4,1); }
+.ny-reveal.open .ny-rays{ opacity:1; animation:nyTurn 14s linear infinite; }
+@keyframes nyShake{ from{ transform:rotate(-4deg); } to{ transform:rotate(4deg); } }
+@keyframes nyTurn{ to{ transform:rotate(360deg); } }
+.ny-fx{ position:fixed; inset:0; width:100%; height:100%; z-index:70; pointer-events:none; }
+
+.ny-list{ list-style:none; margin:0; padding:0; width:100%; }
+.ny-list li{
+  display:grid; grid-template-columns:1fr auto 1fr; gap:12px; align-items:center; padding:12px 4px; font-size:17px;
+  border-bottom:1px solid var(--line); animation:nyIn .4s calc(var(--i) * 70ms) both;
+}
+.ny-list span:first-child{ text-align:right; }
+.ny-list span:last-child{ color:var(--gold); font-weight:700; }
+.ny-list b{ font-weight:400; color:var(--cream-dim); white-space:nowrap; }
+@keyframes nyIn{ from{ opacity:0; transform:translateY(10px); } }
+@media (prefers-reduced-motion: reduce){
+  .ny-bulb::before, .ny-gift, .ny-reveal.open .ny-rays, .ny-list li{ animation:none; }
+  .ny-reveal.open .ny-name, .ny-reveal.open .ny-lid{ transition:none; }
+}
+#nyView .g-btn.sure{ color:#ff8fb3; border-color:var(--pink); }
+@media (max-height:680px){ .ny-stage{ width:min(88vw,40vh); min-width:210px; } }

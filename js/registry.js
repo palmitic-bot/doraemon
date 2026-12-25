@@ -5,6 +5,7 @@
 export const GAMES = [
   { id: 'kingscup',    name: 'Kings Cup',  emoji: '🃏', module: './games/kingscup.js' },
   { id: 'teetaek',     name: 'ตีแตก',      emoji: '🪙', module: './games/teetaek.js' },
+  { id: 'newyear',     name: 'จับฉลาก',    emoji: '🎊', module: './games/newyear.js' },
   { id: 'truthordare', name: 'จริง/กล้า',  emoji: '😈', module: './games/truthordare.js' },
   { id: 'mostlikely',  name: 'ใครน่าจะ',   emoji: '👉', module: './games/mostlikely.js' },
   { id: 'wheel',       name: 'วงล้อ',      emoji: '🎡', module: './games/wheel.js' },
