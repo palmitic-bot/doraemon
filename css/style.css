@@ -959,6 +959,11 @@ textarea.g-input{ resize:vertical; min-height:96px; line-height:1.7; }
   font:500 16px 'Kanit',sans-serif; color:var(--cream); background:rgba(255,255,255,.05); border:1px solid var(--line);
 }
 .ny-pick button[aria-pressed="true"]{ background:var(--gold); border-color:var(--gold); color:var(--ink); font-weight:700; }
+.ny-pop .ny-pick{ margin-top:18px; padding:4px 0; max-height:44vh; overflow-y:auto; }
+.ny-pop .g-row{ margin-top:12px; }
+.ny-pop .g-row .g-btn{ min-height:44px; }
+.ny-pop .g-btn.sure{ color:#ff8fb3; border-color:var(--pink); }
+.ny-pop h1:focus{ outline:none; }
 .ny-dock{
   position:fixed; z-index:45; left:0; right:0; bottom:calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding:22px 18px 12px;
   display:flex; flex-direction:column; align-items:center; gap:10px; background:linear-gradient(transparent, #100d15 22%);

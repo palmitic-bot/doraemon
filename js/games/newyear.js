@@ -1,6 +1,7 @@
-// newyear.js — จับฉลากปีใหม่: ใส่ชื่อ → เลือกคนแรก → หมุนวงล้อต่อกันเป็นทอด ๆ จนคนสุดท้ายวนกลับมาหาคนแรก
-// chain = ลำดับคนที่ออกแล้ว (chain[0] คือคนแรกที่ฟิกไว้) คนที่ i จับได้คนที่ i+1 และคนสุดท้ายจับได้ chain[0]
-// มีแค่ "คนแรก" ที่ล็อกได้ ผลที่เหลือสุ่มเท่ากันทุกคนก่อนเริ่มหมุน ท่าหมุนมีไว้ลุ้นอย่างเดียว ไม่เปลี่ยนผล
+// newyear.js — จับฉลากปีใหม่: ใส่ชื่อ → เลือกคนแรก → หมุนวงล้อต่อกันเป็นทอด ๆ จนทุกคนจับครบ
+// chain = วงที่กำลังเล่น (chain[0] คือคนเริ่ม) คนที่ i จับได้คนที่ i+1 / loops = วงที่ปิดแล้ว คนสุดท้ายของวงจับได้คนเริ่ม
+// ชื่อคนเริ่มอยู่ในวงล้อด้วย ถ้าหมุนได้ตอนยังมีคนเหลือ วงนั้นปิด แล้วเลือกคนเริ่มใหม่จากคนที่เหลือ
+// ทุกช่องบนวงล้อมีโอกาสเท่ากัน สุ่มผลก่อนเริ่มหมุน ท่าหมุนมีไว้ลุ้นอย่างเดียว ไม่เปลี่ยนผล
 const KEY = 'palmitic.newyear.v1';
 const MAX = 60;
 const COLORS = ['#eab949', '#ff5d8f', '#5cc8b4', '#f7efe1', '#8f7bea', '#ff9457'];
@@ -29,19 +30,33 @@ function parse(text) { // ตัดเลขลำดับหน้าชื่
 }
 const dupes = (list) => [...new Set(list.filter((n, i) => list.indexOf(n) !== i))];
 const names = () => parse(s.text);
-const closing = () => s.chain.length === names().length;
-const onWheel = () => (closing() ? [s.chain[0]] : names().filter((n) => !s.chain.includes(n)));
+const rest = () => { const out = new Set([...s.loops.flat(), ...s.chain]); return names().filter((n) => !out.has(n)); };
+const closing = () => !rest().length;
+// เหลือคนเดียวแล้วปิดวงไม่ได้ เพราะคนนั้นจะต้องจับได้ตัวเอง
+const lastOne = () => s.chain.length > 1 && rest().length === 1;
+function onWheel() {
+  const left = rest(), start = s.chain[0];
+  if (!left.length) return [start];
+  if (s.chain.length === 1 || left.length === 1) return left; // คนเริ่มหมุนเอง ไม่ใส่ชื่อตัวเอง
+  return names().filter((n) => n === start || left.includes(n));
+}
+const clear = () => { s.chain = []; s.loops = []; };
+function undo() { // ย้อนข้ามวงได้: เปิดวงก่อนหน้ากลับมา ให้คนสุดท้ายหมุนใหม่
+  if (s.chain.length > 1) s.chain.pop(); else s.chain = s.loops.pop();
+  s.phase = 'play'; save(); render();
+}
 const newYear = () => { const d = new Date(); return d.getFullYear() + (d.getMonth() >= 6 ? 1 : 0) + 543; };
 const pickMission = () => MISSIONS[randInt(MISSIONS.length)];
 
 function load() {
-  const base = { phase: 'names', text: '', first: '', chain: [], missions: true, sound: true, mission: '' };
+  const base = { phase: 'names', text: '', first: '', chain: [], loops: [], missions: true, sound: true, mission: '' };
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if (d && typeof d.text === 'string' && Array.isArray(d.chain)) {
       const m = { ...base, ...d }, list = parse(m.text);
-      const ok = ['names', 'first', 'play', 'done'].includes(m.phase) && m.chain.every((n) => list.includes(n));
-      return ok && (m.chain.length || m.phase === 'names' || m.phase === 'first') ? m : { ...base, text: m.text };
+      if (m.phase === 'done' && m.chain.length) { m.loops = [m.chain]; m.chain = []; } // ผลที่บันทึกจากเวอร์ชันก่อน
+      const ready = { names: true, first: true, play: m.chain.length, next: m.loops.length, done: m.loops.length }[m.phase];
+      return ready && [...m.loops.flat(), ...m.chain].every((n) => list.includes(n)) ? m : { ...base, text: m.text };
     }
   } catch (e) { /* เริ่มใหม่ */ }
   return base;
@@ -225,21 +240,23 @@ function spin() {
 }
 
 function land(name) {
-  const giver = s.chain[s.chain.length - 1], wasClosing = closing();
-  if (wasClosing) s.phase = 'done'; else { s.chain.push(name); s.mission = pickMission(); }
+  const giver = s.chain[s.chain.length - 1], closed = name === s.chain[0];
+  if (closed) { s.loops.push(s.chain); s.chain = []; s.phase = closing() ? 'done' : 'next'; } else s.chain.push(name);
+  s.mission = pickMission();
   save();
-  later(() => reveal(giver, name, wasClosing), calm() ? 100 : 500);
+  later(() => reveal(giver, name, closed), calm() ? 100 : 500);
 }
 
-function reveal(giver, name, last) {
-  const next = last ? 'ดูผลทั้งวง 🎆' : `ถึงตา ${esc(name)} หมุนต่อ`;
+function reveal(giver, name, closed) {
+  const last = s.phase === 'done';
+  const next = last ? 'ดูผลทั้งหมด 🎆' : closed ? 'เลือกคนเริ่มคนใหม่' : `ถึงตา ${esc(name)} หมุนต่อ`;
   const o = $('#nyReveal');
   o.innerHTML = `
     <div class="ny-pop" role="dialog" aria-modal="true" aria-label="ผลจับฉลาก">
       <div class="ny-gift" aria-hidden="true"><i class="ny-rays"></i><i class="ny-lid"></i><i class="ny-box"></i></div>
       <p class="ny-giver"><b>${esc(giver)}</b> จับได้</p>
       <p class="ny-name">${esc(name)}</p>
-      ${last ? '<p class="g-sub">วนกลับมาหาคนแรก ครบวงพอดี</p>' : ''}
+      ${closed ? `<p class="g-sub">วนกลับมาหาคนเริ่มแล้ว ${last ? 'ครบทุกคนพอดี' : `ยังเหลืออีก ${rest().length} คน`}</p>` : ''}
       <button class="g-btn ny-wide" id="nyNext" type="button" disabled>${next}</button>
     </div>`;
   o.classList.add('on');
@@ -257,7 +274,7 @@ const head = (t, sub) => `<div class="g-head"><h1 class="g-title">${t}</h1><p cl
 
 function render() {
   timers.forEach(clearTimeout); timers = []; fx.stop();
-  ({ names: viewNames, first: viewFirst, play: viewPlay, done: viewDone })[s.phase]();
+  ({ names: viewNames, first: viewFirst, play: viewPlay, next: viewNext, done: viewDone })[s.phase]();
   window.scrollTo(0, 0);
 }
 const view = (html) => { $('#nyView').innerHTML = html; const o = $('#nyReveal'); o.className = 'ny-reveal'; o.innerHTML = ''; };
@@ -287,7 +304,7 @@ function viewNames() {
 function viewFirst() {
   const l = names(); if (!l.includes(s.first)) s.first = '';
   view(`
-    ${head('ใครหมุนเป็นคนแรก? 👑', 'เลือกคนเปิดวง คนนี้จะเป็นคนที่คนสุดท้ายจับได้ด้วย')}
+    ${head('ใครหมุนเป็นคนแรก? 👑', 'เลือกคนเปิดวง ชื่อคนนี้จะอยู่ในวงล้อให้คนอื่นหมุนได้ด้วย')}
     <div class="ny-pick" id="nyPick" role="group" aria-label="เลือกคนแรก">${l.map((n, i) => `<button type="button" data-i="${i}" aria-pressed="${n === s.first}">${esc(n)}</button>`).join('')}</div>
     <div class="ny-dock">
       <button class="g-btn ny-wide" id="nyBegin" type="button"></button>
@@ -305,24 +322,25 @@ function viewFirst() {
     $('#nyPick [aria-pressed="true"]').scrollIntoView({ block: 'center' });
   });
   $('#nyBack').addEventListener('click', () => go('names'));
-  btn.addEventListener('click', () => { wake(); s.chain = [s.first]; s.mission = pickMission(); rotation = 0; go('play'); });
+  btn.addEventListener('click', () => { wake(); clear(); s.chain = [s.first]; s.mission = pickMission(); rotation = 0; go('play'); });
 }
 
 function viewPlay() {
-  const total = names().length, turn = s.chain.length, who = s.chain[turn - 1], end = closing();
+  const total = names().length, len = s.chain.length, turn = s.loops.flat().length + len, who = s.chain[len - 1], end = closing();
+  const path = [...s.loops.map((l) => [...l, l[0]]), s.chain].map((l) => l.map((n) => `<span>${esc(n)}</span>`).join('<b>→</b>')).join('<b>|</b>');
   view(`
     <div class="ny-turn"><span class="g-tag">ตาที่ ${turn}/${total}</span>
       <h1 class="g-title"><span>${esc(who)}</span> หมุนเลย!</h1>
-      <p class="g-sub" id="nySay" aria-live="polite">${end ? 'คนสุดท้ายแล้ว หมุนเพื่อปิดวง' : s.missions ? `ภารกิจ: ${s.mission}` : `เหลือในวงล้อ ${total - turn} คน`}</p></div>
+      <p class="g-sub" id="nySay" aria-live="polite">${end ? 'คนสุดท้ายแล้ว หมุนเพื่อปิดวง' : s.missions ? `ภารกิจ: ${s.mission}` : `ยังไม่ถูกจับ ${rest().length} คน`}</p></div>
     <div class="ny-stage" id="nyStage">
       ${Array.from({ length: 20 }, (_, i) => `<i class="ny-bulb" style="--a:${i * 18}deg;--d:${(i % 2) * 0.45}s"></i>`).join('')}
       <div class="ny-flap" id="nyFlap"></div>
       <canvas class="ny-wheel" id="nyWheel" role="img" aria-label="วงล้อรายชื่อที่เหลือ" style="transform:rotate(${rotation}deg)"></canvas>
       <div class="ny-hub" aria-hidden="true">🎁</div>
     </div>
-    <p class="ny-live" id="nyLive">แตะวงล้อหรือกดปุ่ม</p>
+    <p class="ny-live" id="nyLive">${lastOne() ? 'เหลือคนเดียว ต้องได้คนนี้ก่อนปิดวง' : 'แตะวงล้อหรือกดปุ่ม'}</p>
     <button class="g-btn ny-wide" id="nySpin" type="button">${end ? 'หมุนปิดวง 🎆' : 'หมุนวงล้อ'}</button>
-    ${turn > 1 ? `<div class="ny-chain" id="nyChain" aria-label="ผลที่ออกแล้ว">${s.chain.map((n) => `<span>${esc(n)}</span>`).join('<b>→</b>')}</div>` : ''}
+    ${turn > 1 ? `<div class="ny-chain" id="nyChain" aria-label="ผลที่ออกแล้ว">${path}</div>` : ''}
     <div class="g-row ny-tools">
       ${turn > 1 ? '<button class="g-btn ghost sm" id="nyUndo" type="button">ย้อน 1 ตา</button>' : ''}
       <button class="g-btn ghost sm" id="nySound" type="button"></button>
@@ -334,15 +352,40 @@ function viewPlay() {
   $('#nySpin').addEventListener('click', spin); $('#nyStage').addEventListener('click', spin);
   const snd = $('#nySound'), label = () => { snd.textContent = s.sound ? 'เสียง: เปิด' : 'เสียง: ปิด'; };
   label(); snd.addEventListener('click', () => { s.sound = !s.sound; save(); label(); wake(); });
-  twice($('#nyReset'), () => { s.chain = []; go('first'); }, 'แตะอีกครั้งเพื่อล้างผล');
+  twice($('#nyReset'), () => { clear(); go('first'); }, 'แตะอีกครั้งเพื่อล้างผล');
   const un = $('#nyUndo');
-  if (un) twice(un, () => { s.chain.pop(); save(); render(); }, 'แตะอีกครั้งเพื่อย้อน');
+  if (un) twice(un, undo, 'แตะอีกครั้งเพื่อย้อน');
+}
+
+// วงปิดก่อนครบคน: เด้งให้เลือกคนเริ่มใหม่จากคนที่ยังไม่ถูกจับ
+function viewNext() {
+  const left = rest(); let pick = '';
+  view('');
+  const o = $('#nyReveal'); o.classList.add('on');
+  o.innerHTML = `
+    <div class="ny-pop" role="dialog" aria-modal="true" aria-labelledby="nyNextT">
+      <h1 class="g-title" id="nyNextT" tabindex="-1">ใครเริ่มคนต่อไป? 👑</h1>
+      <p class="g-sub">วงที่ ${s.loops.length} ปิดแล้ว ยังเหลือ ${left.length} คน เลือกคนเริ่มคนใหม่</p>
+      <div class="ny-pick" id="nyPick" role="group" aria-label="เลือกคนเริ่มคนใหม่">${left.map((n, i) => `<button type="button" data-i="${i}">${esc(n)}</button>`).join('')}</div>
+      <button class="g-btn ny-wide" id="nyBegin" type="button"></button>
+      <div class="g-row"><button class="g-btn ghost sm" id="nyUndo" type="button">ย้อน 1 ตา</button><button class="g-btn ghost sm" id="nyRand" type="button">สุ่มให้</button></div>
+    </div>`;
+  const btn = $('#nyBegin');
+  const mark = () => {
+    o.querySelectorAll('#nyPick button').forEach((b) => b.setAttribute('aria-pressed', String(left[+b.dataset.i] === pick)));
+    btn.disabled = !pick; btn.textContent = pick ? `ให้ ${pick} เริ่มต่อ` : 'แตะชื่อคนเริ่ม';
+  };
+  mark(); $('#nyNextT').focus({ preventScroll: true });
+  $('#nyPick').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { pick = left[+b.dataset.i]; mark(); } });
+  $('#nyRand').addEventListener('click', () => { pick = left[randInt(left.length)]; mark(); $('#nyPick [aria-pressed="true"]').scrollIntoView({ block: 'nearest' }); });
+  twice($('#nyUndo'), undo, 'แตะอีกครั้งเพื่อย้อน');
+  btn.addEventListener('click', () => { wake(); s.chain = [pick]; rotation = 0; go('play'); });
 }
 
 function viewDone() {
-  const c = s.chain, pairs = c.map((n, i) => [n, c[(i + 1) % c.length]]);
+  const pairs = s.loops.flatMap((c) => c.map((n, i) => [n, c[(i + 1) % c.length]]));
   view(`
-    ${head(`สวัสดีปีใหม่ ${newYear()} 🎆`, `ครบวงแล้วทั้ง ${c.length} คน`)}
+    ${head(`สวัสดีปีใหม่ ${newYear()} 🎆`, `จับครบแล้วทั้ง ${pairs.length} คน`)}
     <ol class="ny-list">${pairs.map(([a, b], i) => `<li style="--i:${Math.min(i, 20)}"><span>${esc(a)}</span><b aria-label="จับได้">🎁→</b><span>${esc(b)}</span></li>`).join('')}</ol>
     <button class="g-btn ny-wide" id="nyCopy" type="button">คัดลอกผลไปวางในไลน์</button>
     <div class="g-row"><button class="g-btn ghost sm" id="nyAgain" type="button">จับใหม่ รายชื่อเดิม</button><button class="g-btn ghost sm" id="nyEdit" type="button">แก้รายชื่อ</button></div>`);
@@ -358,8 +401,8 @@ function viewDone() {
     b.textContent = ok ? 'คัดลอกแล้ว ✓' : 'คัดลอกไม่ได้ ลองแคปหน้าจอแทน';
     later(() => { b.textContent = 'คัดลอกผลไปวางในไลน์'; }, 2200);
   });
-  twice($('#nyAgain'), () => { s.chain = []; go('first'); }, 'แตะอีกครั้งเพื่อล้างผล');
-  twice($('#nyEdit'), () => { s.chain = []; go('names'); }, 'แตะอีกครั้งเพื่อล้างผล');
+  twice($('#nyAgain'), () => { clear(); go('first'); }, 'แตะอีกครั้งเพื่อล้างผล');
+  twice($('#nyEdit'), () => { clear(); go('names'); }, 'แตะอีกครั้งเพื่อล้างผล');
 }
 
 export function mount(container) {
